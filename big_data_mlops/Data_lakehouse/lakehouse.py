@@ -126,7 +126,7 @@ def build_demo_lakehouse():
             "order_id": range(n),
             "customer_id": rng.integers(0, 500, n),
             "amount": rng.lognormal(3, 1, n),
-            "region": rng.choice(["north", "south", "east", "west", None], n, p=[0.24, 0.24, 0.24, 0.24, 0.04]),
+            "region": rng.choice(np.array(["north", "south", "east", "west", None], dtype=object), n, p=[0.24, 0.24, 0.24, 0.24, 0.04]),
             "order_date": pd.date_range("2024-01-01", periods=n, freq="h"),
         }
     )
