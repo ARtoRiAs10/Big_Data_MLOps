@@ -14,13 +14,13 @@ git revert <bad-sha> && git push origin main
 docker compose up -d --build
 curl -sf http://localhost:8508/healthz
 ```
-## Branch protection
-Not yet enabled (repo is private on the free plan — the API returns 403 "Upgrade to
-GitHub Pro"). When available, apply required checks `test (3.11)` + `test (3.12)`, strict:
+## Branch protection (enabled)
+Enabled 2026-12-13 after making the repo public: required status checks
+`test (3.11)` + `test (3.12)`, strict, enforce_admins=false (owner direct pushes
+still work; other PRs are gated). Change via:
 ```bash
 curl -X PUT https://api.github.com/repos/ARtoRiAs10/Big_Data_MLOps/branches/main/protection \
   -H "Authorization: token $TOKEN" -d '{"required_status_checks":{"strict":true,
   "contexts":["test (3.11)","test (3.12)"]},"enforce_admins":false,
   "required_pull_request_reviews":null,"restrictions":null}'
 ```
-Until then CI is advisory: merge only on green.

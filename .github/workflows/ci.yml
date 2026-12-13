@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: Install dev dependencies (heavy: dask/mlflow/duckdb/sklearn)
+      - name: "Install dev dependencies (heavy dask/mlflow/duckdb/sklearn)"
         run: pip install -r requirements-dev.txt
       - name: Lint (ruff)
         run: ruff check .

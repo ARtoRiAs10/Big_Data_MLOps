@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "big-data-mlops"
-version = "1.0.0"
+version = "1.1.0"
 description = "Seven self-contained Big Data / MLOps simulations with Streamlit dashboards: MLflow CICD, streaming recommendations, Dask processing, feature store, drift monitoring, A/B testing, DuckDB lakehouse"
 readme = "README.md"
 requires-python = ">=3.10"
