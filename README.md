@@ -1,5 +1,7 @@
 # Big Data & MLOps — 7 Systems with Streamlit Dashboards
 
+**▶ Live app: https://rtcs-bigdata.streamlit.app/** (Streamlit Community Cloud — all 7 dashboards in the sidebar)
+
 Seven self-contained, runnable Python implementations of big-data / MLOps
 systems — each with working core logic, a Streamlit dashboard that visualizes
 it live, and automated tests (unit + BDD/Gherkin + OWASP security). Every

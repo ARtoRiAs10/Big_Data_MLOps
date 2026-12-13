@@ -1,6 +1,7 @@
 # Hosting — one link for all 7 dashboards (free tiers)
 
-Repo status: **public** (made public 2026-12-13 after a full-history secret scan),
+Repo status: **public** (made public 2026-12-13 after a full-history secret scan).
+**Live deployment: https://rtcs-bigdata.streamlit.app/** (verified end-to-end in a real browser: landing + MLOps + Lakehouse pages execute and render on Streamlit Cloud).
 which unlocks Streamlit Community Cloud's free tier. The unified multipage app
 (`streamlit_app.py` + `pages/`) serves all 7 dashboards behind one URL.
 
