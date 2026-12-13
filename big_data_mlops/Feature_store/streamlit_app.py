@@ -1,6 +1,5 @@
 import streamlit as st
-import plotly.graph_objects as go
-from feature_store import FeatureStore, generate_raw_events, demo_pipeline
+from feature_store import FeatureStore, generate_raw_events
 
 st.set_page_config(page_title="Feature Store", layout="wide")
 st.title("🗃️ Feature Store — Consistent Train/Serve Pipelines")
@@ -27,25 +26,31 @@ if "training_df" not in st.session_state or run:
         fs.register_feature("days_since_signup", "Days since entity signup", "int")
 
         raw = generate_raw_events(n_entities=n_entities, n_events_per_entity=n_events, seed=int(seed))
-        fs.write_offline(raw, "entity_id", "event_timestamp",
-                          ["avg_spend_7d", "total_purchases", "days_since_signup"])
+        fs.write_offline(raw, "entity_id", "event_timestamp", ["avg_spend_7d", "total_purchases", "days_since_signup"])
 
         latest_per_entity = raw.sort_values("event_timestamp").groupby("entity_id").tail(1)
         for _, row in latest_per_entity.iterrows():
-            fs.update_online(row.entity_id, {
-                "avg_spend_7d": row.avg_spend_7d, "total_purchases": row.total_purchases,
-                "days_since_signup": row.days_since_signup,
-            }, row.event_timestamp)
+            fs.update_online(
+                row.entity_id,
+                {
+                    "avg_spend_7d": row.avg_spend_7d,
+                    "total_purchases": row.total_purchases,
+                    "days_since_signup": row.days_since_signup,
+                },
+                row.event_timestamp,
+            )
 
         import numpy as np
+
         rng = np.random.default_rng(1)
-        label_events = raw.groupby("entity_id", group_keys=False).apply(
-            lambda g: g.sample(1, random_state=1), include_groups=True).reset_index(drop=True)
+        shuffled = raw.assign(_r=np.random.default_rng(1).random(len(raw))).sort_values("_r")
+        label_events = shuffled.groupby("entity_id", group_keys=False).head(1).drop(columns="_r").reset_index(drop=True)
         label_events["label"] = rng.binomial(1, 0.3, len(label_events))
 
         training_df = fs.get_historical_features(
             label_events[["entity_id", "event_timestamp", "label"]],
-            ["avg_spend_7d", "total_purchases", "days_since_signup"])
+            ["avg_spend_7d", "total_purchases", "days_since_signup"],
+        )
 
         st.session_state.update(fs=fs, raw=raw, training_df=training_df)
 
@@ -68,11 +73,17 @@ entity_pick = st.selectbox("Pick an entity to query the online store", options=s
 online_feats = fs.get_online_features(entity_pick, ["avg_spend_7d", "total_purchases", "days_since_signup"])
 c1, c2, c3 = st.columns(3)
 c1.metric("avg_spend_7d", f"{online_feats['avg_spend_7d']:.2f}")
-c2.metric("total_purchases", online_feats['total_purchases'])
-c3.metric("days_since_signup", online_feats['days_since_signup'])
+c2.metric("total_purchases", online_feats["total_purchases"])
+c3.metric("days_since_signup", online_feats["days_since_signup"])
 
 with st.expander("Raw event log for this entity (offline store)"):
     st.dataframe(raw[raw.entity_id == entity_pick].sort_values("event_timestamp"), use_container_width=True)
 
-st.caption("The online-store values above match the *latest* row in the offline log for this entity — "
-           "demonstrating train/serve consistency: the same feature definitions produce both.")
+st.caption(
+    "The online-store values above match the *latest* row in the offline log for this entity — "
+    "demonstrating train/serve consistency: the same feature definitions produce both."
+)
+
+st.download_button(
+    "Download results (CSV)", training_df.to_csv(index=False), file_name="training_features.csv", mime="text/csv"
+)

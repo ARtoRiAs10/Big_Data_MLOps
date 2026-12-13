@@ -10,6 +10,7 @@ experimentation platforms (Optimizely/Statsig-style):
      50/50 split, minimizing "regret" (lost conversions from showing users
      the worse variant).
 """
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -39,12 +40,19 @@ def simulate_fixed_ab_test(true_rate_a=0.10, true_rate_b=0.12, n_per_day=200, n_
         # always-valid p-value approximation (mixture SPRT boundary, conservative vs naive z-test)
         always_valid_p = 2 * (1 - stats.norm.cdf(np.abs(z) / np.sqrt(1 + np.log(1 + day + 1))))
 
-        results.append({
-            "day": day, "a_visitors": a_visitors, "b_visitors": b_visitors,
-            "a_rate": p_a, "b_rate": p_b, "lift_pct": (p_b - p_a) / p_a * 100 if p_a > 0 else 0,
-            "z_score": z, "always_valid_p": always_valid_p,
-            "significant": always_valid_p < 0.05,
-        })
+        results.append(
+            {
+                "day": day,
+                "a_visitors": a_visitors,
+                "b_visitors": b_visitors,
+                "a_rate": p_a,
+                "b_rate": p_b,
+                "lift_pct": (p_b - p_a) / p_a * 100 if p_a > 0 else 0,
+                "z_score": z,
+                "always_valid_p": always_valid_p,
+                "significant": always_valid_p < 0.05,
+            }
+        )
 
     return pd.DataFrame(results)
 
@@ -54,7 +62,7 @@ def simulate_thompson_sampling_bandit(true_rates=(0.10, 0.12, 0.08), n_total=600
     rng = np.random.default_rng(seed)
     n_arms = len(true_rates)
     alpha = np.ones(n_arms)  # Beta distribution priors (successes + 1)
-    beta = np.ones(n_arms)   # (failures + 1)
+    beta = np.ones(n_arms)  # (failures + 1)
 
     history = []
     arm_names = [chr(65 + i) for i in range(n_arms)]  # A, B, C...
@@ -67,19 +75,22 @@ def simulate_thompson_sampling_bandit(true_rates=(0.10, 0.12, 0.08), n_total=600
 
         reward = rng.binomial(1, true_rates[chosen_arm])
         alpha[chosen_arm] += reward
-        beta[chosen_arm] += (1 - reward)
+        beta[chosen_arm] += 1 - reward
 
-        cumulative_regret += (best_rate - true_rates[chosen_arm])
+        cumulative_regret += best_rate - true_rates[chosen_arm]
 
         if t % 20 == 0 or t == n_total - 1:
-            history.append({
-                "t": t, "chosen_arm": arm_names[chosen_arm],
-                **{f"alpha_{arm_names[i]}": alpha[i] for i in range(n_arms)},
-                **{f"beta_{arm_names[i]}": beta[i] for i in range(n_arms)},
-                **{f"est_rate_{arm_names[i]}": alpha[i] / (alpha[i] + beta[i]) for i in range(n_arms)},
-                **{f"traffic_pct_{arm_names[i]}": alpha[i] + beta[i] for i in range(n_arms)},
-                "cumulative_regret": cumulative_regret,
-            })
+            history.append(
+                {
+                    "t": t,
+                    "chosen_arm": arm_names[chosen_arm],
+                    **{f"alpha_{arm_names[i]}": alpha[i] for i in range(n_arms)},
+                    **{f"beta_{arm_names[i]}": beta[i] for i in range(n_arms)},
+                    **{f"est_rate_{arm_names[i]}": alpha[i] / (alpha[i] + beta[i]) for i in range(n_arms)},
+                    **{f"traffic_pct_{arm_names[i]}": alpha[i] + beta[i] for i in range(n_arms)},
+                    "cumulative_regret": cumulative_regret,
+                }
+            )
 
     hist_df = pd.DataFrame(history)
     total_pulls = {arm_names[i]: alpha[i] + beta[i] - 2 for i in range(n_arms)}

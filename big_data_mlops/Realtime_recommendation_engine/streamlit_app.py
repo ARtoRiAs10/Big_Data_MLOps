@@ -1,5 +1,5 @@
-import streamlit as st
 import plotly.graph_objects as go
+import streamlit as st
 from recommender import run_streaming_simulation
 
 st.set_page_config(page_title="Real-Time Recommendation Engine", layout="wide")
@@ -24,12 +24,13 @@ with st.sidebar:
 if "hist_df" not in st.session_state or run:
     with st.spinner("Streaming events through micro-batches, updating latent factors..."):
         hist_df, model, items, users, events = run_streaming_simulation(
-            n_users=n_users, n_items=n_items, n_events=n_events, batch_size=batch_size, seed=int(seed))
+            n_users=n_users, n_items=n_items, n_events=n_events, batch_size=batch_size, seed=int(seed)
+        )
         st.session_state.update(hist_df=hist_df, model=model, items=items, users=users, events=events)
 
 hist_df = st.session_state.hist_df
 model = st.session_state.model
-items = st.session_state.items
+items = st.session_state["items"]  # bracket access: .items would resolve to dict.items method
 events = st.session_state.events
 
 c1, c2, c3 = st.columns(3)
@@ -38,13 +39,29 @@ c2.metric("Events Streamed", int(hist_df.events_processed.iloc[-1]))
 c3.metric("Final Rank Correlation (rec. quality)", f"{hist_df.rolling_rank_corr.iloc[-1]:.3f}")
 
 fig = go.Figure()
-fig.add_trace(go.Scatter(x=hist_df.events_processed, y=hist_df.rank_correlation, name="Per-batch quality",
-                          mode="markers", marker=dict(color="lightsteelblue", size=5)))
-fig.add_trace(go.Scatter(x=hist_df.events_processed, y=hist_df.rolling_rank_corr, name="Rolling avg (10 batches)",
-                          line=dict(color="royalblue", width=3)))
-fig.update_layout(height=450, xaxis_title="Events processed (streaming progress)",
-                   yaxis_title="Rank correlation vs true user affinity",
-                   title="Recommendation Quality Improving in Real Time as Events Stream In")
+fig.add_trace(
+    go.Scatter(
+        x=hist_df.events_processed,
+        y=hist_df.rank_correlation,
+        name="Per-batch quality",
+        mode="markers",
+        marker={"color": "lightsteelblue", "size": 5},
+    )
+)
+fig.add_trace(
+    go.Scatter(
+        x=hist_df.events_processed,
+        y=hist_df.rolling_rank_corr,
+        name="Rolling avg (10 batches)",
+        line={"color": "royalblue", "width": 3},
+    )
+)
+fig.update_layout(
+    height=450,
+    xaxis_title="Events processed (streaming progress)",
+    yaxis_title="Rank correlation vs true user affinity",
+    title="Recommendation Quality Improving in Real Time as Events Stream In",
+)
 st.plotly_chart(fig, use_container_width=True)
 
 st.subheader("🎯 Live Recommendations for a Sample User")
@@ -57,6 +74,12 @@ st.dataframe(rec_df, use_container_width=True)
 with st.expander("Raw event stream sample"):
     st.dataframe(events.head(200), use_container_width=True)
 
-st.caption("In production, the event source would be a Kafka topic and micro-batch consumption "
-           "would run under Spark Structured Streaming's trigger interval, instead of the in-process "
-           "Python queue used here for a self-contained demo.")
+st.caption(
+    "In production, the event source would be a Kafka topic and micro-batch consumption "
+    "would run under Spark Structured Streaming's trigger interval, instead of the in-process "
+    "Python queue used here for a self-contained demo."
+)
+
+st.download_button(
+    "Download results (CSV)", hist_df.to_csv(index=False), file_name="recommender_history.csv", mime="text/csv"
+)

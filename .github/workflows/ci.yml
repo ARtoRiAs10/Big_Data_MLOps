@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install dev dependencies (heavy: dask/mlflow/duckdb/sklearn)
+        run: pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Type check (mypy, cores+tools+tests; dashboards excluded)
+        run: mypy big_data_mlops benchmarks scripts tests
+      - name: Compile all sources (incl. Streamlit apps and pages)
+        run: python -m compileall -q big_data_mlops benchmarks scripts tests pages streamlit_app.py
+      - name: Tests (unit + BDD/Gherkin + OWASP security + dask integration) with coverage
+        run: python -m pytest -q --cov=big_data_mlops --cov-report=term
+      - name: Boot-test all dashboards (AppTest executes each app)
+        run: python scripts/boot_test_dashboards.py
+      - name: Smoke-run every core simulator CLI
+        run: |
+          python - <<'PY'
+          import subprocess, sys
+          from pathlib import Path
+          cores = sorted(p for p in Path("big_data_mlops").glob("*/*.py") if p.name != "streamlit_app.py")
+          for core in cores:
+              print("==", core, flush=True)
+              r = subprocess.run([sys.executable, str(core)], capture_output=True, text=True, timeout=900)
+              print(core, "exit", r.returncode)
+              assert r.returncode == 0, r.stderr[-800:]
+          PY
+  dependency-audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true  # advisory: surface CVEs without blocking on transitive deps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: pip install pip-audit
+      - name: Audit runtime requirements (OWASP A06)
+        run: pip-audit -r requirements.txt

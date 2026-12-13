@@ -8,11 +8,16 @@ with point-in-time versioning in a local SQLite "offline store" for training
 "online store" for low-latency serving — the two core feature-store guarantees:
 (1) train/serve consistency, (2) point-in-time correctness.
 """
+
+import os
+import re
+import sqlite3
+import tempfile
+
 import numpy as np
 import pandas as pd
-import sqlite3
-import os
-import tempfile
+
+_TABLE_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 DB_PATH = os.path.join(tempfile.gettempdir(), "feature_store_demo.db")
 
@@ -30,7 +35,9 @@ class FeatureStore:
 
     def write_offline(self, df, entity_col, timestamp_col, feature_cols, table_name="features"):
         """Writes a feature dataframe (with entity + event timestamp) to the offline store."""
-        cols = [entity_col, timestamp_col] + feature_cols
+        if not _TABLE_RE.match(table_name):
+            raise ValueError(f"invalid table name {table_name!r}")
+        cols = [entity_col, timestamp_col, *feature_cols]
         df[cols].to_sql(table_name, self.conn, if_exists="append", index=False)
 
     def update_online(self, entity_id, features: dict, timestamp):
@@ -50,13 +57,16 @@ class FeatureStore:
                 result[name] = None
         return result
 
-    def get_historical_features(self, entity_df, feature_cols, table_name="features",
-                                 entity_col="entity_id", timestamp_col="event_timestamp"):
+    def get_historical_features(
+        self, entity_df, feature_cols, table_name="features", entity_col="entity_id", timestamp_col="event_timestamp"
+    ):
         """
         Point-in-time-correct join: for each (entity, label_timestamp) row in entity_df,
         fetch the most recent feature values *as of that timestamp* (no future leakage).
         This is the critical guarantee a feature store provides for training data.
         """
+        if not _TABLE_RE.match(table_name):
+            raise ValueError(f"invalid table name {table_name!r}")
         feature_table = pd.read_sql(f"SELECT * FROM {table_name}", self.conn)
         feature_table[timestamp_col] = pd.to_datetime(feature_table[timestamp_col])
         entity_df = entity_df.copy()
@@ -65,11 +75,10 @@ class FeatureStore:
         results = []
         for _, row in entity_df.iterrows():
             candidates = feature_table[
-                (feature_table[entity_col] == row[entity_col]) &
-                (feature_table[timestamp_col] <= row[timestamp_col])
+                (feature_table[entity_col] == row[entity_col]) & (feature_table[timestamp_col] <= row[timestamp_col])
             ]
             if len(candidates) == 0:
-                feat_values = {c: np.nan for c in feature_cols}
+                feat_values = dict.fromkeys(feature_cols, np.nan)
             else:
                 latest = candidates.sort_values(timestamp_col).iloc[-1]
                 feat_values = {c: latest[c] for c in feature_cols}
@@ -83,19 +92,22 @@ def generate_raw_events(n_entities=50, n_events_per_entity=20, seed=0):
     rows = []
     for entity_id in range(n_entities):
         t0 = pd.Timestamp("2024-01-01") + pd.Timedelta(days=int(rng.integers(0, 30)))
-        cumulative_spend = 0
+        cumulative_spend = 0.0
         n_purchases = 0
         for e in range(n_events_per_entity):
             t = t0 + pd.Timedelta(hours=int(e * rng.integers(6, 48)))
             spend = rng.lognormal(3, 0.8)
             cumulative_spend += spend
             n_purchases += 1
-            rows.append({
-                "entity_id": entity_id, "event_timestamp": t,
-                "avg_spend_7d": cumulative_spend / n_purchases,
-                "total_purchases": n_purchases,
-                "days_since_signup": (t - t0).days,
-            })
+            rows.append(
+                {
+                    "entity_id": entity_id,
+                    "event_timestamp": t,
+                    "avg_spend_7d": cumulative_spend / n_purchases,
+                    "total_purchases": n_purchases,
+                    "days_since_signup": (t - t0).days,
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -106,26 +118,33 @@ def demo_pipeline():
     fs.register_feature("days_since_signup", "Days since entity signup", "int")
 
     raw = generate_raw_events()
-    fs.write_offline(raw, "entity_id", "event_timestamp",
-                      ["avg_spend_7d", "total_purchases", "days_since_signup"])
+    fs.write_offline(raw, "entity_id", "event_timestamp", ["avg_spend_7d", "total_purchases", "days_since_signup"])
 
     # simulate online store updates (latest snapshot per entity, e.g. from a streaming job)
     latest_per_entity = raw.sort_values("event_timestamp").groupby("entity_id").tail(1)
     for _, row in latest_per_entity.iterrows():
-        fs.update_online(row.entity_id, {
-            "avg_spend_7d": row.avg_spend_7d, "total_purchases": row.total_purchases,
-            "days_since_signup": row.days_since_signup,
-        }, row.event_timestamp)
+        fs.update_online(
+            row.entity_id,
+            {
+                "avg_spend_7d": row.avg_spend_7d,
+                "total_purchases": row.total_purchases,
+                "days_since_signup": row.days_since_signup,
+            },
+            row.event_timestamp,
+        )
 
     # training: build point-in-time-correct feature set for a label dataframe
     rng = np.random.default_rng(1)
-    label_events = raw.groupby("entity_id", group_keys=False).apply(
-        lambda g: g.sample(1, random_state=1), include_groups=True).reset_index(drop=True)
+    # One random event per entity (version-proof replacement for the old
+    # groupby.apply(..., include_groups=True) idiom removed in pandas 3):
+    shuffled = raw.assign(_r=np.random.default_rng(1).random(len(raw))).sort_values("_r")
+    label_events = shuffled.groupby("entity_id", group_keys=False).head(1).drop(columns="_r").reset_index(drop=True)
     label_events["label"] = rng.binomial(1, 0.3, len(label_events))
 
     training_df = fs.get_historical_features(
         label_events[["entity_id", "event_timestamp", "label"]],
-        ["avg_spend_7d", "total_purchases", "days_since_signup"])
+        ["avg_spend_7d", "total_purchases", "days_since_signup"],
+    )
 
     # serving: low-latency online lookup for a live entity
     sample_entity = 0

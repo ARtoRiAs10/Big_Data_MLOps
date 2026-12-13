@@ -1,0 +1,11 @@
+# Render Blueprint — ONE free Docker web service running the unified
+# multipage app (all 7 dashboards behind one URL). See HOSTING.md.
+services:
+  - type: web
+    name: rtcs-bigdata-dashboards
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: 'sh -c "streamlit run streamlit_app.py --server.address=0.0.0.0 --server.port=$PORT --server.headless=true"'
+    healthCheckPath: /healthz

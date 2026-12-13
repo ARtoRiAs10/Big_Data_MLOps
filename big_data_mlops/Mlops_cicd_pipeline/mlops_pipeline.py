@@ -8,10 +8,13 @@ auto-promote it (like a CI/CD deploy step) -> otherwise reject and keep
 serving the old model. Repeats over multiple "days" as data drifts, showing
 automated retraining decisions.
 """
+
+import os
+import tempfile
+
+import mlflow
 import numpy as np
 import pandas as pd
-import mlflow
-import tempfile, os
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import train_test_split
@@ -47,14 +50,16 @@ def run_cicd_simulation(n_days=15, quality_gate_auc=0.80, min_improvement=0.005)
     for day in range(n_days):
         df = generate_daily_batch(day)
         X_train, X_val, y_train, y_val = train_test_split(
-            df.drop(columns="target"), df.target, test_size=0.3, random_state=day)
+            df.drop(columns="target"), df.target, test_size=0.3, random_state=day
+        )
 
         n_estimators = 100
         max_depth = 5
 
         with mlflow.start_run(run_name=f"day_{day}_candidate"):
-            candidate = RandomForestClassifier(n_estimators=n_estimators, max_depth=max_depth,
-                                                random_state=day, class_weight="balanced")
+            candidate = RandomForestClassifier(
+                n_estimators=n_estimators, max_depth=max_depth, random_state=day, class_weight="balanced"
+            )
             candidate.fit(X_train, y_train)
             candidate_auc = roc_auc_score(y_val, candidate.predict_proba(X_val)[:, 1])
 
@@ -80,12 +85,20 @@ def run_cicd_simulation(n_days=15, quality_gate_auc=0.80, min_improvement=0.005)
                 decision = "REJECTED (no improvement over production)"
 
             # evaluate current production model (old or newly promoted) on this day's data
-            current_prod_auc = roc_auc_score(y_val, production_model.predict_proba(X_val)[:, 1]) if production_model else np.nan
+            current_prod_auc = (
+                roc_auc_score(y_val, production_model.predict_proba(X_val)[:, 1]) if production_model else np.nan
+            )
 
-        history.append({
-            "day": day, "candidate_auc": candidate_auc, "quality_gate": quality_gate_auc,
-            "production_auc_after_decision": current_prod_auc, "promoted": promoted, "decision": decision,
-        })
+        history.append(
+            {
+                "day": day,
+                "candidate_auc": candidate_auc,
+                "quality_gate": quality_gate_auc,
+                "production_auc_after_decision": current_prod_auc,
+                "promoted": promoted,
+                "decision": decision,
+            }
+        )
 
     return pd.DataFrame(history)
 

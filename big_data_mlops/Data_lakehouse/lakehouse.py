@@ -10,14 +10,20 @@ of "SQL directly on open table formats"). Includes:
   - Table version history with commit log (Delta-Lake-style time travel)
   - Data lineage tracking (which upstream tables/columns fed each downstream table)
 """
+
+import os
+import re
+import shutil
+import tempfile
+from datetime import datetime
+
+import duckdb
 import numpy as np
 import pandas as pd
-import duckdb
-import os
-import json
-import tempfile
-import shutil
-from datetime import datetime
+
+_VALID_LAYERS = {"bronze", "silver", "gold"}
+_TABLE_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_FORBIDDEN_SQL = re.compile(r"\b(insert|update|delete|drop|alter|create|copy|attach|pragma|replace|truncate)\b", re.I)
 
 LAKE_DIR = os.path.join(tempfile.gettempdir(), "lakehouse_demo")
 
@@ -46,6 +52,11 @@ class Lakehouse:
         return len(existing) + 1
 
     def write_table(self, layer, table_name, df, upstream_tables=None, description=""):
+        if layer not in _VALID_LAYERS:
+            raise ValueError(f"invalid layer {layer!r}; expected one of {sorted(_VALID_LAYERS)}")
+        if not _TABLE_RE.match(table_name):
+            raise ValueError(f"invalid table name {table_name!r}")
+        df = df.reset_index(drop=True)  # never leak __index_level_0__ artifacts into tables
         version = self._next_version(layer, table_name)
         path = self._table_path(layer, table_name, version)
         df.to_parquet(path)
@@ -56,11 +67,17 @@ class Lakehouse:
             print(f"⚠️ Schema change detected for {key}!")
         self.schema_registry[key] = schema
 
-        self.commit_log.append({
-            "layer": layer, "table": table_name, "version": version,
-            "timestamp": datetime.now().isoformat(), "n_rows": len(df),
-            "path": path, "description": description,
-        })
+        self.commit_log.append(
+            {
+                "layer": layer,
+                "table": table_name,
+                "version": version,
+                "timestamp": datetime.now().isoformat(),
+                "n_rows": len(df),
+                "path": path,
+                "description": description,
+            }
+        )
 
         if upstream_tables:
             self.lineage[key] = upstream_tables
@@ -72,11 +89,23 @@ class Lakehouse:
             versions = [c for c in self.commit_log if c["layer"] == layer and c["table"] == table_name]
             version = max(v["version"] for v in versions)
         path = self._table_path(layer, table_name, version)
-        return self.con.execute(f"SELECT * FROM read_parquet('{path}')").df()
+        return self.con.execute("SELECT * FROM read_parquet(?)", [path]).df()
 
     def query(self, sql):
-        """Run arbitrary SQL directly over the lakehouse's Parquet files via DuckDB."""
-        return self.con.execute(sql).df()
+        """Run a read-only SELECT over the lakehouse's Parquet files via DuckDB.
+
+        The dashboard exposes this over user-typed SQL, so anything that is not a
+        single SELECT/WITH statement (DDL, DML, multi-statement) is rejected
+        before execution (OWASP A03 injection hardening for this local demo).
+        """
+        stmt = sql.strip().rstrip(";").strip()
+        if not re.match(r"(select|with)\b", stmt, re.I):
+            raise ValueError("only SELECT queries are allowed")
+        if ";" in stmt:
+            raise ValueError("multiple SQL statements are not allowed")
+        if _FORBIDDEN_SQL.search(stmt):
+            raise ValueError("only read-only SELECT queries are allowed")
+        return self.con.execute(stmt).df()
 
     def get_lineage_graph(self):
         edges = []
@@ -92,33 +121,53 @@ def build_demo_lakehouse():
 
     # BRONZE: raw ingested data (messy, unvalidated)
     n = 5000
-    raw_orders = pd.DataFrame({
-        "order_id": range(n),
-        "customer_id": rng.integers(0, 500, n),
-        "amount": rng.lognormal(3, 1, n),
-        "region": rng.choice(["north", "south", "east", "west", None], n, p=[0.24, 0.24, 0.24, 0.24, 0.04]),
-        "order_date": pd.date_range("2024-01-01", periods=n, freq="h"),
-    })
+    raw_orders = pd.DataFrame(
+        {
+            "order_id": range(n),
+            "customer_id": rng.integers(0, 500, n),
+            "amount": rng.lognormal(3, 1, n),
+            "region": rng.choice(["north", "south", "east", "west", None], n, p=[0.24, 0.24, 0.24, 0.24, 0.04]),
+            "order_date": pd.date_range("2024-01-01", periods=n, freq="h"),
+        }
+    )
     lh.write_table("bronze", "raw_orders", raw_orders, description="Raw ingested order events")
 
     # SILVER: cleaned + validated (governance: drop nulls, dedupe, type-enforce)
     silver_orders = raw_orders.dropna(subset=["region"]).drop_duplicates(subset="order_id").copy()
     silver_orders["amount"] = silver_orders["amount"].round(2)
-    lh.write_table("silver", "cleaned_orders", silver_orders,
-                    upstream_tables=["bronze.raw_orders"], description="Cleaned, deduped, validated orders")
+    lh.write_table(
+        "silver",
+        "cleaned_orders",
+        silver_orders,
+        upstream_tables=["bronze.raw_orders"],
+        description="Cleaned, deduped, validated orders",
+    )
 
     # GOLD: business-level aggregates for BI/reporting
-    gold_daily_revenue = silver_orders.groupby([silver_orders.order_date.dt.date, "region"]).agg(
-        total_revenue=("amount", "sum"), n_orders=("order_id", "count")).reset_index()
+    gold_daily_revenue = (
+        silver_orders.groupby([silver_orders.order_date.dt.date, "region"])
+        .agg(total_revenue=("amount", "sum"), n_orders=("order_id", "count"))
+        .reset_index()
+    )
     gold_daily_revenue.columns = ["date", "region", "total_revenue", "n_orders"]
-    lh.write_table("gold", "daily_revenue_by_region", gold_daily_revenue,
-                    upstream_tables=["silver.cleaned_orders"], description="Daily revenue rollup by region (BI-ready)")
+    lh.write_table(
+        "gold",
+        "daily_revenue_by_region",
+        gold_daily_revenue,
+        upstream_tables=["silver.cleaned_orders"],
+        description="Daily revenue rollup by region (BI-ready)",
+    )
 
     # simulate a schema evolution: v2 of silver table adds a new column
     silver_v2 = silver_orders.copy()
     silver_v2["discount_applied"] = rng.random(len(silver_v2)) < 0.15
-    lh.write_table("silver", "cleaned_orders", silver_v2,
-                    upstream_tables=["bronze.raw_orders"], description="Added discount_applied column (schema evolution)")
+    lh.write_table(
+        "silver",
+        "cleaned_orders",
+        silver_v2,
+        upstream_tables=["bronze.raw_orders"],
+        description="Added discount_applied column (schema evolution)",
+    )
 
     return lh
 

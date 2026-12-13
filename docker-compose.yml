@@ -1,0 +1,41 @@
+services:
+  unified:
+    build: .
+    command: ["streamlit", "run", "streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8508", "--server.headless=true"]
+    ports: ["8508:8508"]
+    restart: unless-stopped
+  mlops-cicd:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/Mlops_cicd_pipeline/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    ports: ["8501:8501"]
+    restart: unless-stopped
+  recommender:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/Realtime_recommendation_engine/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8502", "--server.headless=true"]
+    ports: ["8502:8502"]
+    restart: unless-stopped
+  distributed:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/Distributed_data_processing/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8503", "--server.headless=true"]
+    ports: ["8503:8503"]
+    restart: unless-stopped
+  feature-store:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/Feature_store/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8504", "--server.headless=true"]
+    ports: ["8504:8504"]
+    restart: unless-stopped
+  drift:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/Drift_monitoring_dashboard/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8505", "--server.headless=true"]
+    ports: ["8505:8505"]
+    restart: unless-stopped
+  ab-testing:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/AB_testing_platform/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8506", "--server.headless=true"]
+    ports: ["8506:8506"]
+    restart: unless-stopped
+  lakehouse:
+    build: .
+    command: ["streamlit", "run", "big_data_mlops/Data_lakehouse/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8507", "--server.headless=true"]
+    ports: ["8507:8507"]
+    restart: unless-stopped
